@@ -2,6 +2,7 @@ const express = require('express')
 const { VoiceResponse } = require("twilio").twiml;
 const askAI = require("./callai.js")
 const callGemini = require("./callgemini.js")
+const logger = require("./utils/logger");
 
 require('dotenv').config()
 
@@ -15,6 +16,9 @@ const callMemory = {}
 
 const router = express.Router()
 
+/**
+ * Test AI endpoint
+ */
 router.post("/callai", async (req, res) => {
     let success = true;
 
@@ -22,33 +26,36 @@ router.post("/callai", async (req, res) => {
 
         const prompt = req.body.prompt
 
-        console.log("User prompt: ", prompt)
-        // const aiReply = await askAI(prompt);
-        // console.log("AI:", aiReply);
+        logger.info(`[/callai] User prompt received: ${prompt}`)
 
         geminiPromptHistory.push(
             { role: "user", content: prompt },
         )
+
         const response = await callGemini({
             systemPrompt: "You are a friendly AI phone assistant speaking on a phone call. Keep responses with human touch short and natural.",
             prompt: prompt,
             history: geminiPromptHistory,
         });
+
         geminiPromptHistory.push(
             { role: "model", content: response },
         )
-        console.log("AI response: ", response)
 
-        // console.log("gemini response => ", response)
+        logger.info(`[/callai] AI response generated: ${response}`)
+
         res.send({
             success,
             message: "Processed successfully",
             data: response
-            // data: aiReply
         });
 
     } catch (error) {
-        success = false;
+
+        success = false
+
+        logger.error(`[/callai] Error occurred`, error)
+
         res.status(500).send({
             success,
             message: "Internal server error occurred",
@@ -57,10 +64,16 @@ router.post("/callai", async (req, res) => {
     }
 });
 
+
+/**
+ * Initiate phone call
+ */
 router.post("/callme", async (req, res) => {
     let success = true;
 
     try {
+
+        logger.info(`[/callme] Initiating call to +919064007452`)
 
         const result = await client.calls.create({
             url: `${NGROK_URL}/api/voice`,
@@ -70,7 +83,7 @@ router.post("/callme", async (req, res) => {
             statusCallbackEvent: ["completed"]
         });
 
-        // console.log("/callme result => ", result)
+        logger.info(`[/callme] Call created successfully. SID: ${result.sid}`)
 
         res.send({
             success: true,
@@ -78,7 +91,11 @@ router.post("/callme", async (req, res) => {
         })
 
     } catch (error) {
-        success = false;
+
+        success = false
+
+        logger.error(`[/callme] Call initiation failed`, error)
+
         res.status(500).send({
             success,
             message: "Internal server error occurred",
@@ -87,21 +104,31 @@ router.post("/callme", async (req, res) => {
     }
 });
 
+
+/**
+ * Process user speech
+ */
 router.post("/process", async (req, res) => {
     let success = true;
 
     try {
 
-        // const speech = req.body.SpeechResult;
         const speech = req.body.SpeechResult;
         const callSid = req.body.CallSid;
+
+        logger.info(`[/process] Incoming speech event. CallSid: ${callSid}`)
+
         if (!callMemory[callSid]) {
             callMemory[callSid] = [];
+            logger.info(`[/process] Created new call memory for ${callSid}`)
         }
 
         const history = callMemory[callSid];
 
         if (!speech) {
+
+            logger.warn(`[/process] No speech detected for CallSid: ${callSid}`)
+
             const twiml = new VoiceResponse();
             twiml.say("Sorry, I didn't catch that. Could you repeat?");
             twiml.redirect("/api/voice");
@@ -110,11 +137,7 @@ router.post("/process", async (req, res) => {
             return res.send(twiml.toString());
         }
 
-        console.log("User said:", speech);
-
-        // const aiReply = await askAI(speech);
-
-        // console.log("AI:", aiReply);
+        logger.info(`[/process] User said: ${speech}`)
 
         history.push({
             role: "user",
@@ -122,7 +145,6 @@ router.post("/process", async (req, res) => {
         });
 
         const response = await callGemini({
-            // prompt: speech,
             systemPrompt:
                 "You are a friendly AI phone assistant. Keep responses short (1–20 sentences), natural, and conversational.",
             history
@@ -137,7 +159,7 @@ router.post("/process", async (req, res) => {
             history.splice(0, history.length - 10);
         }
 
-        console.log("AI response: ", response)
+        logger.info(`[/process] AI response for ${callSid}: ${response}`)
 
         const twiml = new VoiceResponse();
 
@@ -145,13 +167,18 @@ router.post("/process", async (req, res) => {
             { voice: "Polly.Joanna" },
             response
         );
+
         twiml.redirect("/api/voice");
 
         res.type("text/xml");
-
         res.send(twiml.toString());
+
     } catch (error) {
+
         success = false
+
+        logger.error(`[/process] Error processing speech`, error)
+
         res.status(500).send({
             success,
             message: "Internal server error occurred",
@@ -161,6 +188,9 @@ router.post("/process", async (req, res) => {
 });
 
 
+/**
+ * Voice entry point
+ */
 router.post("/voice", async (req, res) => {
     let success = true;
 
@@ -168,9 +198,14 @@ router.post("/voice", async (req, res) => {
 
         const callSid = req.body.CallSid;
 
+        logger.info(`[/voice] Voice webhook triggered. CallSid: ${callSid}`)
+
         const twiml = new VoiceResponse();
 
         if (!callMemory[callSid]) {
+
+            logger.info(`[/voice] New call detected. Initializing memory for ${callSid}`)
+
             callMemory[callSid] = [];
             twiml.say("Hello Saurav. I am your AI assistant.");
         }
@@ -186,7 +221,11 @@ router.post("/voice", async (req, res) => {
         res.send(twiml.toString());
 
     } catch (error) {
+
         success = false
+
+        logger.error(`[/voice] Voice webhook failed`, error)
+
         res.status(500).send({
             success,
             message: "Internal server error occurred",
@@ -195,14 +234,19 @@ router.post("/voice", async (req, res) => {
     }
 });
 
+
+/**
+ * Call ended cleanup
+ */
 router.post("/call-ended", (req, res) => {
 
     const callSid = req.body.CallSid;
+
+    logger.info(`[/call-ended] Call completed. Cleaning memory for ${callSid}`)
 
     delete callMemory[callSid];
 
     res.send("memory cleared");
 });
-
 
 module.exports = router

@@ -1,4 +1,5 @@
 const axios = require("axios");
+const logger = require("./utils/logger");
 require('dotenv').config()
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
@@ -9,56 +10,71 @@ const OPENROUTER_API_URL = process.env.OPENROUTER_API_URL;
 
 
 async function askAIBot({
-    // prompt,  
     systemPrompt = "",
     history = [],
     temperature = 0.7,
     maxTokens = 80,
 }) {
+
+    const startTime = Date.now();
+
     try {
-        console.log("Using Gemini...");
-        return await callGemini({
+
+        logger.info(`[AI] Using Gemini provider`);
+
+        const result = await callGemini({
             systemPrompt,
             history,
             temperature,
             maxTokens,
         });
+
+        const latency = Date.now() - startTime;
+
+        logger.info(`[AI] Gemini response generated in ${latency} ms`);
+
+        return result;
+
     } catch (error) {
-        console.log("Gemini failed, switching to OpenRouter...");
+
+        logger.warn(`[AI] Gemini failed. Switching to OpenRouter fallback`);
 
         try {
-            return await callOpenRouter(history, systemPrompt);
+
+            const result = await callOpenRouter(history, systemPrompt);
+
+            const latency = Date.now() - startTime;
+
+            logger.info(`[AI] OpenRouter fallback succeeded in ${latency} ms`);
+
+            return result;
+
         } catch (fallbackError) {
-            console.error(
-                "Both AI providers failed:",
-                fallbackError.message
-            );
+
+            logger.error(`[AI] Both AI providers failed`, fallbackError);
+
             throw new Error("AI service unavailable");
         }
     }
 }
 
+
+
 /**
- * Reusable Gemini AI method
- * @param {Object} options
- * @param {String} options.prompt
- * @param {String} options.systemPrompt
- * @param {Array} options.history
- * @param {Number} options.temperature
- * @param {Number} options.maxTokens
+ * Gemini API call
  */
 
 async function callGemini({
-    // prompt,
     systemPrompt = "",
     history = [],
     temperature = 0.7,
     maxTokens = 80,
 }) {
+
     try {
+
         const contents = [];
 
-        // system prompt
         if (systemPrompt) {
             contents.push({
                 role: "user",
@@ -66,7 +82,6 @@ async function callGemini({
             });
         }
 
-        // conversation history
         history.forEach((msg) => {
             contents.push({
                 role: msg.role,
@@ -74,11 +89,7 @@ async function callGemini({
             });
         });
 
-        // new prompt
-        // contents.push({
-        //     role: "user",
-        //     parts: [{ text: prompt }],
-        // });
+        logger.info(`[Gemini] Sending request with ${history.length} history messages`);
 
         const response = await axios.post(
             `${GEMINI_URL}?key=${GEMINI_API_KEY}`,
@@ -93,70 +104,114 @@ async function callGemini({
                 headers: {
                     "Content-Type": "application/json",
                 },
+                timeout: 15000
             }
         );
 
         const text =
             response.data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
 
+        logger.info(`[Gemini] Response received`);
+
         return cleanText(text);
 
     } catch (error) {
-        // console.error(
-        //     "Gemini API Error:",
-        //     error.response?.data || error.message
-        // );
+
+        logger.error(
+            `[Gemini] API request failed`,
+            error.response?.data || error.message
+        );
+
         throw new Error("Gemini request failed");
     }
 }
 
+
+
+/**
+ * OpenRouter fallback
+ */
+
 async function callOpenRouter(history, systemPrompt) {
 
-    const messages = [];
+    try {
 
-    // system prompt
-    if (systemPrompt) {
-        messages.push({
-            role: "system",
-            content: systemPrompt
-        });
-    }
+        const messages = [];
 
-    // history
-    messages.push(...convertHistoryForOpenRouter(history));
-
-
-    const response = await axios.post(
-        OPENROUTER_API_URL,
-        {
-            model: "meta-llama/llama-3-8b-instruct",
-            messages: messages
-        },
-        {
-            headers: {
-                Authorization: `Bearer ${OPENROUTER_API_KEY}`,
-                "Content-Type": "application/json"
-            }
+        if (systemPrompt) {
+            messages.push({
+                role: "system",
+                content: systemPrompt
+            });
         }
-    );
-    const text =
-        response.data?.choices?.[0]?.message?.content || "";
-    return cleanText(text);
+
+        messages.push(...convertHistoryForOpenRouter(history));
+
+        logger.info(`[OpenRouter] Sending fallback request`);
+
+        const response = await axios.post(
+            OPENROUTER_API_URL,
+            {
+                model: "meta-llama/llama-3-8b-instruct",
+                messages: messages
+            },
+            {
+                headers: {
+                    Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+                    "Content-Type": "application/json"
+                },
+                timeout: 15000
+            }
+        );
+
+        const text =
+            response.data?.choices?.[0]?.message?.content || "";
+
+        logger.info(`[OpenRouter] Response received`);
+
+        return cleanText(text);
+
+    } catch (error) {
+
+        logger.error(
+            `[OpenRouter] API request failed`,
+            error.response?.data || error.message
+        );
+
+        throw error;
+    }
 }
 
+
+
+/**
+ * Convert history for OpenRouter
+ */
+
 function convertHistoryForOpenRouter(history) {
+
     return history.map(msg => ({
         role: msg.role === "model" ? "assistant" : msg.role,
         content: msg.content
     }));
+
 }
 
+
+
+/**
+ * Clean AI output
+ */
+
 function cleanText(text) {
+
     return text
-        .replace(/\\n/g, " ")   // remove newline escape
-        .replace(/\\"/g, '"')   // fix escaped quotes
-        .replace(/\s+/g, " ")   // remove extra spaces
+        .replace(/\\n/g, " ")
+        .replace(/\\"/g, '"')
+        .replace(/\s+/g, " ")
         .trim();
 }
 
-module.exports = askAIBot 
+
+
+module.exports = askAIBot
