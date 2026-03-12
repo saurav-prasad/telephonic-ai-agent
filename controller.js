@@ -146,7 +146,7 @@ router.post("/process", async (req, res) => {
 
         const response = await callGemini({
             systemPrompt:
-                "You are a friendly AI phone assistant. Keep responses short (1–20 sentences), natural, and conversational.",
+                "You are a friendly AI phone assistant. Keep responses short, natural, and human conversational.",
             history
         });
 
